@@ -1,7 +1,7 @@
 name: Prueba en móvil y tele virtuales
 
 # Compila una rama del proyecto privado, abre la app en aparatos virtuales, la
-# recorre como lo haría una persona y deja las capturas en ramas "capturas-...".
+# recorre como lo haría una persona y deja las capturas en ramas "capturas-...", cifradas.
 # Solo se pone en marcha a mano (ver apk.yml).
 on:
   workflow_dispatch:
@@ -15,7 +15,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: prueba
+  group: prueba-${{ inputs.modo }}
   cancel-in-progress: true
 
 env:
@@ -156,7 +156,7 @@ jobs:
           printf '%s\n' "$CERTIFICADO" > /tmp/cert.pem; mkdir /tmp/cifrado
           tar c . | openssl smime -encrypt -binary -aes-256-cbc -outform DER -out /tmp/cifrado/capturas.bin /tmp/cert.pem
           cd /tmp/cifrado && git init -q -b x . && git add -A && git -c user.name=prueba -c user.email=prueba@users.noreply.github.com commit -qm "Capturas de $NOMBRE"
-          git push -q --force "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY.git" "HEAD:refs/heads/capturas-$NOMBRE"
+          git push -q --force "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY.git" "HEAD:refs/heads/capturas-$MODO-$NOMBRE"
 
   pareja:
     name: pareja
@@ -166,6 +166,7 @@ jobs:
     timeout-minutes: 45
     env:
       NOMBRE: pareja
+      MODO: ${{ inputs.modo }}
       ANDROID_AVD_HOME: /home/runner/.android/avd
     steps:
       - uses: actions/checkout@v5
@@ -202,4 +203,4 @@ jobs:
           printf '%s\n' "$CERTIFICADO" > /tmp/cert.pem; mkdir /tmp/cifrado
           tar c . | openssl smime -encrypt -binary -aes-256-cbc -outform DER -out /tmp/cifrado/capturas.bin /tmp/cert.pem
           cd /tmp/cifrado && git init -q -b x . && git add -A && git -c user.name=prueba -c user.email=prueba@users.noreply.github.com commit -qm "Capturas de $NOMBRE"
-          git push -q --force "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY.git" "HEAD:refs/heads/capturas-$NOMBRE"
+          git push -q --force "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY.git" "HEAD:refs/heads/capturas-$MODO-$NOMBRE"
