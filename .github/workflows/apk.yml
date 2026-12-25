@@ -1,0 +1,122 @@
+name: Hacer el APK
+
+# El código de la app está en un proyecto privado. Aquí se compila, porque en los
+# proyectos públicos GitHub no cobra los minutos, y se publica solo el APK.
+#
+# El código se lee con una clave que solo puede leer, guardada en el secreto
+# IPTV_READ_KEY. Se pone en marcha únicamente a mano: lo que proponga otra
+# persona desde su copia nunca llega a la clave.
+
+on:
+  workflow_dispatch:
+    inputs:
+      codigo:
+        description: "Rama del proyecto privado"
+        required: true
+        default: main
+      novedades:
+        description: "Qué cambia (la app lo enseña al avisar; se puede dejar vacío)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: apk
+
+jobs:
+  apk:
+    name: Hacer el APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+
+    steps:
+      - name: Comprobar que está la clave
+        env:
+          CLAVE: ${{ secrets.IPTV_READ_KEY }}
+        run: |
+          [ -n "$CLAVE" ] && exit 0
+          echo "::error::Falta el secreto IPTV_READ_KEY, la clave para leer el código."
+          exit 1
+
+      - name: Traer el código
+        uses: actions/checkout@v5
+        with:
+          repository: berguemzina-eng/IPTV-Karachi2027
+          ref: ${{ inputs.codigo }}
+          token: ${{ secrets.IPTV_READ_KEY }}
+          persist-credentials: false
+
+      - name: Preparar Java 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Poner número de versión
+        id: version
+        run: |
+          # El código interno son los minutos desde 2024: siempre sube.
+          echo "codigo=$(( ( $(date +%s) - 1704067200 ) / 60 ))" >> "$GITHUB_OUTPUT"
+          # La parte de delante ("3.2") la dice el proyecto.
+          base=$(sed -n 's/.*getenv("VERSION_NAME") ?: "\([0-9.]*\)".*/\1/p' app/build.gradle)
+          [ -n "$base" ] || { echo "::error::No encuentro el número de versión en app/build.gradle"; exit 1; }
+          echo "nombre=$base.$GITHUB_RUN_NUMBER" >> "$GITHUB_OUTPUT"
+          echo "Versión $base.$GITHUB_RUN_NUMBER"
+
+      - name: Guardar las librerías para la próxima vez
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('build.gradle', 'app/build.gradle') }}
+          restore-keys: gradle-${{ runner.os }}-
+
+      - name: Compilar y pasar las pruebas
+        id: compilar
+        env:
+          VERSION_CODE: ${{ steps.version.outputs.codigo }}
+          VERSION_NAME: ${{ steps.version.outputs.nombre }}
+        run: |
+          set -o pipefail
+          chmod +x gradlew
+          ./gradlew testReleaseUnitTest assembleRelease --stacktrace --no-daemon 2>&1 | tee "$RUNNER_TEMP/compilacion.txt"
+          mkdir -p "$RUNNER_TEMP/salida"
+          apk="$RUNNER_TEMP/salida/IPTV-Karachi-$VERSION_NAME.apk"
+          cp "$(find app/build/outputs/apk/release -name '*.apk' -print -quit)" "$apk"
+          echo "apk=$apk" >> "$GITHUB_OUTPUT"
+
+      - name: Comprobar la firma
+        env:
+          APK: ${{ steps.compilar.outputs.apk }}
+        run: |
+          # Con otra firma no se podría instalar encima de la que ya hay.
+          firma=$("$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" verify --print-certs "$APK" | sed -n 's/.*certificate SHA-256 digest: //p' | head -1)
+          echo "Firma: $firma"
+          case "$firma" in 5406dd8a*cc42) ;; *) echo "::error::El APK no lleva la firma de siempre"; exit 1;; esac
+
+      - name: Explicar el fallo
+        if: failure() && steps.compilar.outcome == 'failure'
+        run: |
+          {
+            echo "## No se ha podido compilar"
+            echo ""
+            echo '```'
+            grep -E "^e: |error: |ERROR:|FAILED" "$RUNNER_TEMP/compilacion.txt" | head -n 25 || true
+            grep -A 10 "What went wrong" "$RUNNER_TEMP/compilacion.txt" | head -n 30 || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publicarlo
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APK: ${{ steps.compilar.outputs.apk }}
+          NOMBRE: ${{ steps.version.outputs.nombre }}
+          NOVEDADES: ${{ inputs.novedades }}
+        run: |
+          gh release create "v$NOMBRE" "$APK" --repo "$GITHUB_REPOSITORY" \
+            --title "IPTV Player Karachi $NOMBRE" --notes "$NOVEDADES" --latest
+          printf '## Versión %s publicada\n\n[Descargarla](%s/%s/releases/latest). La app avisa sola a quien tenga una anterior.\n' \
+            "$NOMBRE" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" >> "$GITHUB_STEP_SUMMARY"

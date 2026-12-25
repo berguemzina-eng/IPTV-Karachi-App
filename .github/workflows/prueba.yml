@@ -1,0 +1,205 @@
+name: Prueba en móvil y tele virtuales
+
+# Compila una rama del proyecto privado, abre la app en aparatos virtuales, la
+# recorre como lo haría una persona y deja las capturas en ramas "capturas-...".
+# Solo se pone en marcha a mano (ver apk.yml).
+on:
+  workflow_dispatch:
+    inputs:
+      codigo: { description: "Rama del proyecto privado", required: true, default: prueba-emulador }
+      modo: { description: "imagen (solo el video MPEG-2) o todo", required: true, default: imagen }
+      aparatos: { description: "Cuáles: movil medio antiguo tele pareja", required: true, default: "movil antiguo tele" }
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: prueba
+  cancel-in-progress: true
+
+env:
+  CERTIFICADO: |
+    -----BEGIN CERTIFICATE-----
+    MIIEBzCCAm+gAwIBAgIUDbR8Oj2RiZIXUCl7I64kb01YyVwwDQYJKoZIhvcNAQEL
+    BQAwEzERMA8GA1UEAwwIY2FwdHVyYXMwHhcNMjYxMjI1MjA0MjM0WhcNMjgwMTI5
+    MjA0MjM0WjATMREwDwYDVQQDDAhjYXB0dXJhczCCAaIwDQYJKoZIhvcNAQEBBQAD
+    ggGPADCCAYoCggGBAL+DmfphOR31FvMHWdMV8bXBkCATDs8vki+3/TcmoyTjgZGQ
+    PgGKLIgGVH5z7ePV4rtnfITYteARsJNgM7zbtjUeNhiXHdmI5OuuHy9RCRJC9Vp3
+    LZzGvXkBE2lAHHkcOVqZGBJCBbwJGavXTevvrPHjybn+kt76Uwn4twIzU41y8Wtz
+    CrfGsRHrvxXvV9UhR+zYfILLNWWrrM9ODPGBESJ888sKEVMjduk763/ir3bXjMzI
+    2jV/ViFXYo8+v3KmNs56ACiYblx9JxEGIyWWs+5C91fdQFgAZsdMt43d1A4Zyfh9
+    Psxx30giPlAaVh9XVWV50PvPdfLTH3LHSxHlM58E5/0E+/Z0fsNq9M9C2wyPH21P
+    RDQ91KprcV4XgaKzvmCkpxuQHLKPjtMmJGojsz9A4TvYanlz1JiR0dPxpF1OhyHc
+    fLYQjJ/+yMmeQn/61LI4zj0ha+L+8zg6uSuMHf80Fi8aiV3j580qz3eaciqOLBPF
+    gsqD/eEjUtmCMynbBwIDAQABo1MwUTAdBgNVHQ4EFgQU/QYI47yIePb3ig7N4OXJ
+    iNcnj7YwHwYDVR0jBBgwFoAU/QYI47yIePb3ig7N4OXJiNcnj7YwDwYDVR0TAQH/
+    BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAYEASeo6AfpFFJ3mVYNZ09s8eZke/6mn
+    wmkJ8r6KD7wbvfBps/VI+7DZo2XCouG4bh9i902HLY6q9ai5+dOIPNU+j9rri1I6
+    oxVppWV1iyylQoMaYqKTPIBRueClK1nbl53WsKUh8JzU0QCaX+/oDt44cy4gjVS0
+    TYz3YkfIMdCXgZQRm1PvGOHmzxuTdfoK1+DOzmXobmL5TyOPw/jRAHqeT4VJ03P8
+    WfJNP4Cn+pQQnEN/3KjU5s8n4IkozvsfHBhW22F6umMTyWW53t+akbGfS9P54rr0
+    NsvE84GCMqrdtcNose1tKroHBHe1ILaek6ibQ34alab5LLyOP7WQBSFIVKKXhJgP
+    BPfMae5F/bguheyyqeoxcjOYpmgb4VKoCbz17gE9GGpnFGnhsOgUQBn1pdEcoe+N
+    AlXYAYUaKJfVK/Di51g24aSPxFPRZT3ZK3a3R9qedvIFm/Ys9zonoRlhzE43pWet
+    AqEsGkahC7XlOENRZDNKQQL6fflnhy4yq+nF
+    -----END CERTIFICATE-----
+
+jobs:
+  compilar:
+    name: compilar
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with: { repository: berguemzina-eng/IPTV-Karachi2027, ref: "${{ inputs.codigo }}", token: "${{ secrets.IPTV_READ_KEY }}", persist-credentials: false }
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: "17" }
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-prueba-${{ hashFiles('build.gradle', 'app/build.gradle') }}
+          restore-keys: gradle-${{ runner.os }}-
+      - env: { MODO: "${{ inputs.modo }}" }
+        run: |
+          set -o pipefail; chmod +x gradlew; mkdir -p /tmp/apk; E=app/src/main/java/com/karachi/iptvplayer/PlayerEngine.kt
+          hacer() { VERSION_CODE=$2 VERSION_NAME=$3 ./gradlew $4 assembleRelease --stacktrace --no-daemon 2>&1 | tail -40 && cp "$(find app/build/outputs/apk/release -name '*.apk' -print -quit)" "/tmp/apk/$1.apk"; }
+          AHORA=$(( ($(date +%s) - 1704067200) / 60 ))
+          # Con un número altísimo, para que no salte el aviso de versión nueva.
+          hacer app $AHORA 9.9.9 testReleaseUnitTest
+          if [ "$MODO" = imagen ]; then
+            # La misma app, pero usando siempre el descodificador propio: algunos emuladores traen el de Android.
+            sed -i -E 's/out \+= (Mpeg2VideoRenderer\(.*\))$/out.add(0, \1)/' $E; grep -n "out.add(0, Mpeg2VideoRenderer" $E
+            hacer propio $AHORA 9.9.9
+          else
+            # Y otra viejísima, para que sí avise.
+            hacer vieja 1000 3.1.1
+          fi
+          ls -la /tmp/apk
+      - uses: actions/upload-artifact@v6
+        with: { name: apk, path: /tmp/apk, retention-days: 1, if-no-files-found: error }
+
+  prueba:
+    name: ${{ matrix.nombre }}
+    needs: compilar
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        nombre: [ movil, medio, antiguo, tele ]
+        include:
+          - { nombre: movil, api: 35, imagen: "google_apis;x86_64", aparato: pixel_6, pantalla: "1080x2316@450", apk: app }
+          - { nombre: medio, api: 30, imagen: "google_apis;x86_64", aparato: pixel_3a, apk: app }
+          - { nombre: antiguo, api: 23, imagen: "google_apis;x86_64", aparato: Nexus 5X, apk: propio }
+          - { nombre: tele, api: 34, imagen: "android-tv;x86", aparato: tv_1080p, apk: propio }
+    env:
+      NOMBRE: ${{ matrix.nombre }}
+      MODO: ${{ inputs.modo }}
+      TOCA: ${{ contains(inputs.aparatos, matrix.nombre) }}
+      PANTALLA: ${{ matrix.pantalla }}
+      ANDROID_AVD_HOME: /home/runner/.android/avd
+    steps:
+      - uses: actions/checkout@v5
+        if: env.TOCA == 'true'
+        with: { repository: berguemzina-eng/IPTV-Karachi2027, ref: "${{ inputs.codigo }}", token: "${{ secrets.IPTV_READ_KEY }}", persist-credentials: false }
+      - name: Preparar el emulador
+        if: env.TOCA == 'true'
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg python3-pil > /dev/null
+          P="$ANDROID_HOME/cmdline-tools/latest/bin"; I="system-images;android-${{ matrix.api }};${{ matrix.imagen }}"
+          yes | "$P/sdkmanager" --licenses > /dev/null || true
+          "$P/sdkmanager" --install "emulator" "platform-tools" "$I" > /dev/null
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | "$P/avdmanager" create avd -n prueba -k "$I" -d "${{ matrix.aparato }}" --force
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep prueba
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+      - name: Vídeos de prueba y APK
+        if: env.TOCA == 'true'
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          mkdir -p /tmp/media /tmp/capturas && cd /tmp/media
+          V="-c:v libx264 -preset veryfast -profile:v baseline -pix_fmt yuv420p -g 25 -c:a aac -ac 2"
+          ffmpeg -v error -y -f lavfi -i "testsrc2=s=854x480:r=25:d=600" -f lavfi -i "sine=440:d=600" $V -movflags +faststart -shortest pelicula.mp4
+          ffmpeg -v error -y -f lavfi -i "smptehdbars=s=854x480:r=25:d=25" -f lavfi -i "sine=330:d=25" $V -movflags +faststart -shortest capitulo.mp4
+          ffmpeg -v error -y -f lavfi -i "testsrc=s=854x480:r=25:d=60" -f lavfi -i "sine=520:d=60" $V -shortest -f mpegts canal.ts
+          ffmpeg -v error -y -f lavfi -i "sine=440:d=60" -c:a aac -ac 2 -f mpegts radio.ts
+          ffmpeg -v error -y -f lavfi -i "testsrc2=s=720x576:r=50:d=60" -f lavfi -i "sine=300:d=60" -vf tinterlace=interleave_top -c:v mpeg2video -b:v 5M -maxrate 8M -bufsize 1835k -bf 2 -g 12 -flags +ildct+ilme -top 1 -aspect 16:9 -c:a mp2 -shortest -f mpegts antigua.ts
+          ffmpeg -v error -y -f lavfi -i "testsrc2=s=1920x1080:r=50:d=20" -f lavfi -i "sine=400:d=20" -vf tinterlace=interleave_top -c:v mpeg2video -b:v 14M -maxrate 20M -bufsize 7M -bf 2 -g 12 -flags +ildct+ilme -top 1 -aspect 16:9 -c:a mp2 -shortest -f mpegts hd.ts
+          ffmpeg -v error -y -f lavfi -i "testsrc2=s=854x480:r=25:d=60" -f lavfi -i "sine=520:d=60" -c:v libx264 -preset veryfast -profile:v baseline -pix_fmt yuv420p -g 25 -c:a aac -ac 2 -shortest -f mpegts normal.ts
+          python3 -c "
+          import random; random.seed(7); d = bytearray(open('antigua.ts', 'rb').read())
+          for p in range(376, len(d) - 188, 188):
+              if not d[p + 1] & 0x40 and random.random() < 1 / 60:
+                  for _ in range(6): d[p + random.randint(12, 187)] = random.randint(0, 255)
+          open('cortes.ts', 'wb').write(d)"
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" -n apk -D /tmp/apk && ls -la /tmp/apk /tmp/media
+      - name: Recorrer la app
+        if: env.TOCA == 'true'
+        run: |
+          nohup "$ANDROID_HOME/emulator/emulator" -avd prueba -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none -camera-front none -memory 3072 > /tmp/emulador.log 2>&1 &
+          sleep 10; pgrep -f "avd prueba" > /dev/null || { cat /tmp/emulador.log; exit 1; }
+          timeout 600 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'; sleep 15
+          PRONTO=${PRONTO:-16} nohup python3 prueba/server.py 8080 /tmp/media > /tmp/servidor.out 2>&1 &
+          sleep 2; if [ "$MODO" = imagen ]; then A="${{ matrix.apk }}.apk"; else A="app.apk /tmp/apk/vieja.apk"; fi; python3 -u prueba/guion.py "$NOMBRE" /tmp/apk/$A 2>&1 | tee /tmp/capturas/guion.txt
+      - name: Guardar capturas
+        if: always() && env.TOCA != 'false'
+        env: { TOKEN: "${{ github.token }}" }
+        run: |
+          cp /tmp/servidor.log /tmp/servidor.out /tmp/capturas/ 2>/dev/null || true; tail -c 20000 /tmp/emulador.log > /tmp/capturas/emulador.txt || true
+          cd /tmp/capturas && for f in *.png; do [ -e "$f" ] && ffmpeg -v error -y -i "$f" -vf "scale='if(gt(iw,ih),1280,-2)':'if(gt(iw,ih),-2,1280)'" -q:v 3 "${f%.png}.jpg" && rm -f "$f"; done; ls
+          # Van cifradas: solo las puede abrir quien ha preparado la prueba.
+          printf '%s\n' "$CERTIFICADO" > /tmp/cert.pem; mkdir /tmp/cifrado
+          tar c . | openssl smime -encrypt -binary -aes-256-cbc -outform DER -out /tmp/cifrado/capturas.bin /tmp/cert.pem
+          cd /tmp/cifrado && git init -q -b x . && git add -A && git -c user.name=prueba -c user.email=prueba@users.noreply.github.com commit -qm "Capturas de $NOMBRE"
+          git push -q --force "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY.git" "HEAD:refs/heads/capturas-$NOMBRE"
+
+  pareja:
+    name: pareja
+    needs: compilar
+    if: contains(inputs.aparatos, 'pareja')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      NOMBRE: pareja
+      ANDROID_AVD_HOME: /home/runner/.android/avd
+    steps:
+      - uses: actions/checkout@v5
+        with: { repository: berguemzina-eng/IPTV-Karachi2027, ref: "${{ inputs.codigo }}", token: "${{ secrets.IPTV_READ_KEY }}", persist-credentials: false }
+      - name: Preparar los dos emuladores
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg zbar-tools > /dev/null
+          P="$ANDROID_HOME/cmdline-tools/latest/bin"; A="system-images;android-35;google_apis;x86_64"; B="system-images;android-34;android-tv;x86"
+          yes | "$P/sdkmanager" --licenses > /dev/null || true
+          "$P/sdkmanager" --install "emulator" "platform-tools" "$A" "$B" > /dev/null
+          mkdir -p "$ANDROID_AVD_HOME" /tmp/capturas
+          echo no | "$P/avdmanager" create avd -n movil -k "$A" -d pixel_6 --force; echo no | "$P/avdmanager" create avd -n tele -k "$B" -d tv_1080p --force
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+      - name: APK
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" -n apk -D /tmp/apk
+      - name: Pasar las listas de uno a otro
+        run: |
+          for x in "movil 5554 3072" "tele 5556 2048"; do set -- $x
+            nohup "$ANDROID_HOME/emulator/emulator" -avd $1 -port $2 -memory $3 -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none -camera-front none > /tmp/emulador_$1.log 2>&1 &
+            sleep 5; timeout 600 adb -s emulator-$2 wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
+          done; sleep 15; cat /tmp/emulador_*.log | tail -c 8000 > /tmp/emulador.log; mkdir -p /tmp/media
+          nohup python3 prueba/server.py 8080 /tmp/media > /tmp/servidor.out 2>&1 &
+          sleep 2; cd prueba; python3 -u pareja.py /tmp/apk/app.apk 2>&1 | tee /tmp/capturas/guion.txt
+      - name: Guardar capturas
+        if: always() && env.TOCA != 'false'
+        env: { TOKEN: "${{ github.token }}" }
+        run: |
+          cp /tmp/servidor.log /tmp/servidor.out /tmp/capturas/ 2>/dev/null || true; tail -c 20000 /tmp/emulador.log > /tmp/capturas/emulador.txt || true
+          cd /tmp/capturas && for f in *.png; do [ -e "$f" ] && ffmpeg -v error -y -i "$f" -vf "scale='if(gt(iw,ih),1280,-2)':'if(gt(iw,ih),-2,1280)'" -q:v 3 "${f%.png}.jpg" && rm -f "$f"; done; ls
+          # Van cifradas: solo las puede abrir quien ha preparado la prueba.
+          printf '%s\n' "$CERTIFICADO" > /tmp/cert.pem; mkdir /tmp/cifrado
+          tar c . | openssl smime -encrypt -binary -aes-256-cbc -outform DER -out /tmp/cifrado/capturas.bin /tmp/cert.pem
+          cd /tmp/cifrado && git init -q -b x . && git add -A && git -c user.name=prueba -c user.email=prueba@users.noreply.github.com commit -qm "Capturas de $NOMBRE"
+          git push -q --force "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY.git" "HEAD:refs/heads/capturas-$NOMBRE"
