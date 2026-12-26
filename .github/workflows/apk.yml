@@ -18,6 +18,10 @@ on:
         description: "Qué cambia (la app lo enseña al avisar; se puede dejar vacío)"
         required: false
         default: ""
+      anterior:
+        description: "Commit de la versión de antes, para poder volver a ella (se puede dejar vacío)"
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -97,6 +101,32 @@ jobs:
           echo "Firma: $firma"
           case "$firma" in 5406dd8a*cc42) ;; *) echo "::error::El APK no lleva la firma de siempre"; exit 1;; esac
 
+      - name: Preparar la vuelta a la versión de antes
+        id: anterior
+        if: inputs.anterior != ''
+        continue-on-error: true
+        uses: actions/checkout@v5
+        with:
+          repository: berguemzina-eng/IPTV-Karachi2027
+          ref: ${{ inputs.anterior }}
+          token: ${{ secrets.IPTV_READ_KEY }}
+          persist-credentials: false
+          path: antes
+
+      - name: Compilar la versión de antes
+        if: steps.anterior.outcome == 'success'
+        continue-on-error: true
+        env:
+          CODIGO: ${{ steps.version.outputs.codigo }}
+          VERSION_NAME: ${{ steps.version.outputs.nombre }}
+        run: |
+          # El mismo código de entonces con un número más alto: Android no deja instalar uno más bajo encima.
+          export VERSION_CODE=$((CODIGO + 1))
+          cd antes && chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon > "$RUNNER_TEMP/antes.txt" 2>&1 || { grep -E "^e: |What went wrong" -A3 "$RUNNER_TEMP/antes.txt" | head -20; exit 1; }
+          # Sin acabar en .apk: las versiones viejas de la app cogen el primer .apk que ven.
+          cp "$(find app/build/outputs/apk/release -name '*.apk' -print -quit)" "$RUNNER_TEMP/salida/IPTV-Karachi-$VERSION_NAME.anterior"
+
       - name: Explicar el fallo
         if: failure() && steps.compilar.outcome == 'failure'
         run: |
@@ -116,7 +146,8 @@ jobs:
           NOMBRE: ${{ steps.version.outputs.nombre }}
           NOVEDADES: ${{ inputs.novedades }}
         run: |
-          gh release create "v$NOMBRE" "$APK" --repo "$GITHUB_REPOSITORY" \
+          antes=$(ls "$RUNNER_TEMP"/salida/*.anterior 2>/dev/null || true)
+          gh release create "v$NOMBRE" "$APK" ${antes:+"$antes"} --repo "$GITHUB_REPOSITORY" \
             --title "IPTV Player Karachi $NOMBRE" --notes "$NOVEDADES" --latest
           printf '## Versión %s publicada\n\n[Descargarla](%s/%s/releases/latest). La app avisa sola a quien tenga una anterior.\n' \
             "$NOMBRE" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" >> "$GITHUB_STEP_SUMMARY"
