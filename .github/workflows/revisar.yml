@@ -1,0 +1,43 @@
+name: Revisar el código
+
+# Pasa el revisor de Android (lint). Solo escribe qué regla y en qué línea, nunca el código:
+# lo que sale aquí lo puede ver cualquiera. Se pone en marcha a mano (ver apk.yml).
+on:
+  workflow_dispatch:
+    inputs:
+      codigo: { description: "Rama del proyecto privado", required: true, default: main }
+
+permissions:
+  contents: read
+
+jobs:
+  revisar:
+    name: revisar
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with: { repository: berguemzina-eng/IPTV-Karachi2027, ref: "${{ inputs.codigo }}", token: "${{ secrets.IPTV_READ_KEY }}", persist-credentials: false }
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: "17" }
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-lint-${{ hashFiles('build.gradle', 'app/build.gradle') }}
+          restore-keys: gradle-${{ runner.os }}-
+      - run: |
+          chmod +x gradlew
+          ./gradlew lintRelease --no-daemon > /tmp/salida.txt 2>&1 || true
+          python3 - <<'P'
+          import glob, xml.etree.ElementTree as E, collections
+          f = glob.glob('app/build/reports/lint-results-release.xml')
+          if not f: raise SystemExit('sin informe')
+          c = collections.Counter()
+          for i in E.parse(f[0]).getroot():
+              l = i.find('location'); n = l.get('file').split('/src/main/')[-1].split('/')[-1] if l is not None else '-'
+              k = i.get('id'); c[(i.get('severity'), k)] += 1
+              if c[(i.get('severity'), k)] <= 12: print('LINT', i.get('severity'), k, n, l.get('line') if l is not None else '')
+          for k, v in c.items(): print('TOTAL', v, *k)
+          P
